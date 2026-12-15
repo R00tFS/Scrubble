@@ -103,25 +103,65 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
     return [[self preferencesStore] objectForKey:key];
 }
 
-- (void)setUsername:(NSString *)username {
 #if TARGET_OS_OSX
-    [self setKeychainValue:username forKey:kCredentialKeyUsername];
-#else
-    [self setPreferenceValue:username forKey:kCredentialKeyUsername];
+- (NSString *)migratedPreferenceForKey:(NSString *)key {
+    NSString *value = [self preferenceValueForKey:key];
+    if (value) return value;
+
+    static NSMutableSet *tried;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ tried = [NSMutableSet new]; });
+    @synchronized (tried) {
+        if ([tried containsObject:key]) return nil;
+        [tried addObject:key];
+    }
+
+    value = [self keychainValueForKey:key];
+    if (value) {
+        [self setPreferenceValue:value forKey:key];
+        [self deleteKeychainValueForKey:key];
+    }
+    return value;
+}
 #endif
+
+- (void)setUsername:(NSString *)username {
+    [self setPreferenceValue:username forKey:kCredentialKeyUsername];
 }
 
 - (NSString *)username {
 #if TARGET_OS_OSX
-    return [self keychainValueForKey:kCredentialKeyUsername];
+    return [self migratedPreferenceForKey:kCredentialKeyUsername];
 #else
     return [self preferenceValueForKey:kCredentialKeyUsername];
 #endif
 }
 
+- (BOOL)hasPassword {
+#if TARGET_OS_OSX
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrAccount: kCredentialKeyPassword,
+        (__bridge id)kSecAttrService: BUNDLE_ID,
+        (__bridge id)kSecReturnAttributes: @YES,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+    };
+    CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    if (result) CFRelease(result);
+    return status == errSecSuccess;
+#else
+    return [[self preferenceValueForKey:kCredentialKeyPassword] length] > 0;
+#endif
+}
+
 - (void)setPassword:(NSString *)password {
 #if TARGET_OS_OSX
-    [self setKeychainValue:password forKey:kCredentialKeyPassword];
+    if (password.length == 0) {
+        [self deleteKeychainValueForKey:kCredentialKeyPassword];
+    } else {
+        [self setKeychainValue:password forKey:kCredentialKeyPassword];
+    }
 #else
     [self setPreferenceValue:password forKey:kCredentialKeyPassword];
 #endif
@@ -136,46 +176,49 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
 }
 
 - (void)setAPIKey:(NSString *)apiKey {
-#if TARGET_OS_OSX
-    [self setKeychainValue:apiKey forKey:kCredentialKeyAPIKey];
-#else
     [self setPreferenceValue:apiKey forKey:kCredentialKeyAPIKey];
-#endif
 }
 
 - (NSString *)apiKey {
 #if TARGET_OS_OSX
-    return [self keychainValueForKey:kCredentialKeyAPIKey];
+    return [self migratedPreferenceForKey:kCredentialKeyAPIKey];
 #else
     return [self preferenceValueForKey:kCredentialKeyAPIKey];
 #endif
 }
 
 - (void)setAPISecret:(NSString *)apiSecret {
-#if TARGET_OS_OSX
-    [self setKeychainValue:apiSecret forKey:kCredentialKeyAPISecret];
-#else
     [self setPreferenceValue:apiSecret forKey:kCredentialKeyAPISecret];
-#endif
 }
 
 - (NSString *)apiSecret {
 #if TARGET_OS_OSX
-    return [self keychainValueForKey:kCredentialKeyAPISecret];
+    return [self migratedPreferenceForKey:kCredentialKeyAPISecret];
 #else
     return [self preferenceValueForKey:kCredentialKeyAPISecret];
 #endif
 }
 
 - (void)setToken:(NSString *)token {
+#if TARGET_OS_OSX
+    [self setPreferenceValue:token forKey:kCredentialKeyToken];
+#else
     [self setKeychainValue:token forKey:kCredentialKeyToken];
+#endif
 }
 
 - (NSString *)token {
+#if TARGET_OS_OSX
+    return [self migratedPreferenceForKey:kCredentialKeyToken];
+#else
     return [self keychainValueForKey:kCredentialKeyToken];
+#endif
 }
 
 - (void)deleteToken {
+#if TARGET_OS_OSX
+    [self setPreferenceValue:nil forKey:kCredentialKeyToken];
+#endif
     [self deleteKeychainValueForKey:kCredentialKeyToken];
 }
 
@@ -230,31 +273,6 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
 - (BOOL)isScrobbleOnStartup {
     id value = [self preferenceValueForKey:kCredentialKeyScrobbleOnStartup];
     return value ? [value boolValue] : NO;
-}
-
-- (BOOL)isKeychainAccessible {
-    static NSString *const kTestKey = @"_scrubble_keychain_test";
-    BOOL writeOK = [self setKeychainValue:@"1" forKey:kTestKey];
-    [self deleteKeychainValueForKey:kTestKey];
-    return writeOK;
-}
-
-- (NSDictionary *)allCredentials {
-    return @{
-        kCredentialKeyUsername: [self username] ?: @"",
-        kCredentialKeyPassword: [self password] ?: @"",
-        kCredentialKeyAPIKey: [self apiKey] ?: @"",
-        kCredentialKeyAPISecret: [self apiSecret] ?: @"",
-        kCredentialKeyToken: [self token] ?: @"",
-    };
-}
-
-- (void)clearAllCredentials {
-    [self deleteKeychainValueForKey:kCredentialKeyUsername];
-    [self deleteKeychainValueForKey:kCredentialKeyPassword];
-    [self deleteKeychainValueForKey:kCredentialKeyAPIKey];
-    [self deleteKeychainValueForKey:kCredentialKeyAPISecret];
-    [self deleteKeychainValueForKey:kCredentialKeyToken];
 }
 
 @end

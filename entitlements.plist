@@ -5,6 +5,10 @@
     <true/>
     <key>com.apple.private.security.no-sandbox</key>
     <true/>
+    <key>com.apple.private.persona-mgmt</key>
+    <true/>
+    <key>com.apple.mediaremote.now-playing-read-access</key>
+    <true/>
     <key>keychain-access-groups</key>
     <array>
         <string>fr.rootfs.scrubble</string>

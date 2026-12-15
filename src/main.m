@@ -2,6 +2,8 @@
 #import <TargetConditionals.h>
 #import "Scrobbler.h"
 #import "CredentialStore.h"
+#import "ScrubbleUtils.h"
+#import "Constants.h"
 
 #if TARGET_OS_OSX
 
@@ -12,18 +14,29 @@
 
 #else
 
-#import <objc/objc.h>
-#import <objc/runtime.h>
-#import <UIKit/UIKit.h>
+#include <notify.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#ifdef THEOS_PACKAGE_SCHEME_ROOTHIDE
+#include <roothide.h>
+#define JBROOT(path) jbroot(path)
+#else
+#include <libroot.h>
+#define JBROOT(path) JBROOT_PATH_CSTRING(path)
+#endif
 
 #endif
 
 static BOOL enabled;
+#if !TARGET_OS_OSX
 static BOOL mediaRemoteAvailable = YES;
+#endif
 static Scrobbler *scrobbler;
 
 void initScrobbler(NSString *apiKey, NSString *apiSecret, NSString *username, NSString *password, float scrobbleAfter, NSArray *apps) {
+#if !TARGET_OS_OSX
 	if (!mediaRemoteAvailable) return;
+#endif
 	if (!scrobbler) scrobbler = [[Scrobbler alloc] init];
 	scrobbler.apiKey = apiKey;
 	scrobbler.apiSecret = apiSecret;
@@ -35,6 +48,10 @@ void initScrobbler(NSString *apiKey, NSString *apiSecret, NSString *username, NS
 	[scrobbler loadToken];
 }
 
+static void stopScrobbler(void) {
+	[scrobbler unregisterObserver];
+}
+
 void updatePrefs() {
 #if TARGET_OS_OSX
 	CredentialStore *store = [CredentialStore sharedStore];
@@ -43,26 +60,23 @@ void updatePrefs() {
 	NSString *apiKey = [store apiKey];
 	NSString *apiSecret = [store apiSecret];
 	NSString *username = [store username];
-	NSString *password = [store password];
+	NSString *password = nil;
+	BOOL hasPassword = [store hasPassword];
 	float scrobbleAfter = [store scrobbleAfter];
 	NSArray *apps = [store enabledApps];
 #else
 
-#ifdef JAILED
-	NSDictionary *const prefs = [[NSDictionary alloc] initWithContentsOfFile:@"ScrubblePrefs"] ?: [[NSDictionary alloc] init];
-#else
 	NSUserDefaults *const prefs = [[NSUserDefaults alloc] initWithSuiteName:PREFS_BUNDLE_ID];
-#endif
 	enabled = (prefs && [prefs objectForKey:@"enabled"]) ? [[prefs valueForKey:@"enabled"] boolValue] : YES;
 
-	NSString *apiKey = [prefs objectForKey:@"apiKey"];
-	NSString *apiSecret = [prefs objectForKey:@"apiSecret"];
+	NSString *apiKey = ScrubbleResolvedCredential([prefs objectForKey:@"apiKey"], LASTFM_API_KEY);
+	NSString *apiSecret = ScrubbleResolvedCredential([prefs objectForKey:@"apiSecret"], LASTFM_API_SECRET);
 	NSString *username = [prefs objectForKey:@"username"];
 	NSString *password = [prefs objectForKey:@"password"];
+	BOOL hasPassword = password != nil;
 	float scrobbleAfter = [prefs objectForKey:@"scrobbleAfter"] ? [[prefs objectForKey:@"scrobbleAfter"] floatValue] : 0.7;
 	NSArray *apps = [prefs objectForKey:@"enabledApplications"];
 
-	// Sync prefs to CredentialStore for the daemon
 	NSString *oauthToken = [prefs objectForKey:@"token"];
 	if (oauthToken) {
 		[[CredentialStore sharedStore] setToken:oauthToken];
@@ -73,10 +87,9 @@ void updatePrefs() {
 	[[CredentialStore sharedStore] setScrobbleOnStartup:scrobbleOnStartupPref ? [scrobbleOnStartupPref boolValue] : NO];
 #endif
 
-	if (!apiKey || !apiSecret || !enabled) { enabled = NO; return; }
-	// Allow token-only init (OAuth) — no password needed if token exists
+	if (!apiKey.length || !apiSecret.length || !enabled) { enabled = NO; stopScrobbler(); return; }
 	NSString *existingToken = [[CredentialStore sharedStore] token];
-	if (!existingToken && (!username || !password)) { enabled = NO; return; }
+	if (!existingToken && (!username || !hasPassword)) { enabled = NO; stopScrobbler(); return; }
 	initScrobbler(apiKey, apiSecret, username ?: @"", password ?: @"", scrobbleAfter, apps);
 }
 
@@ -211,6 +224,10 @@ static void setLaunchAgentEnabled(BOOL enable) {
                                              selector:@selector(scrobbleFailed:)
                                                  name:ScrubbleScrobbleFailedNotification
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(appWillTerminate:)
+                                                 name:NSApplicationWillTerminateNotification
+                                               object:nil];
 
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
     center.delegate = self;
@@ -271,6 +288,10 @@ static void setLaunchAgentEnabled(BOOL enable) {
     [self updateMenuItems];
 }
 
+- (void)appWillTerminate:(NSNotification *)notification {
+    [scrobbler unregisterObserver];
+}
+
 - (void)scrobbleFailed:(NSNotification *)notification {
     if (![[CredentialStore sharedStore] isNotificationsEnabled]) return;
     NSDictionary *info = notification.userInfo;
@@ -314,7 +335,7 @@ static void setLaunchAgentEnabled(BOOL enable) {
     } else {
         [scrobbler unregisterObserver];
     }
-
+    [self updateMenuItems];
 }
 
 - (void)toggleLaunchAtLogin:(id)sender {
@@ -348,7 +369,7 @@ static void setLaunchAgentEnabled(BOOL enable) {
 
 - (void)openSettings:(id)sender {
     if (!_settingsWindow) {
-        _settingsWindow = [[ScrubbleMacSettings alloc] initWithScrobbler:scrobbler];
+        _settingsWindow = [[ScrubbleMacSettings alloc] init];
         __weak typeof(self) weakSelf = self;
         _settingsWindow.onSettingsChanged = ^{
             updatePrefs();
@@ -397,9 +418,6 @@ int main(int argc, const char * argv[]) {
     @autoreleasepool {
         NSLog(@"[Scrubble] Scrubble macOS started!");
 
-        mediaRemoteAvailable = SCRMediaRemoteSymbolsAvailable();
-        if (!mediaRemoteAvailable) NSLog(@"[Scrubble] MediaRemote symbols missing — scrobbling disabled");
-
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
@@ -412,15 +430,6 @@ int main(int argc, const char * argv[]) {
                                         NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
-        if (![[CredentialStore sharedStore] isKeychainAccessible]) {
-            NSAlert *alert = [[NSAlert alloc] init];
-            alert.messageText = @"Keychain Access Denied";
-            alert.informativeText = @"Scrubble needs keychain access to store your credentials securely. Please grant access in System Settings > Privacy & Security > Keychain Access, then relaunch.";
-            alert.alertStyle = NSAlertStyleWarning;
-            [alert addButtonWithTitle:@"OK"];
-            [alert runModal];
-        }
-
         updatePrefs();
         [[ScrubbleMenuBarController sharedController] setupMenuBar];
         [app run];
@@ -428,90 +437,73 @@ int main(int argc, const char * argv[]) {
     return 0;
 }
 
-#else // TARGET_OS_IOS
-
-//#define JAILED
-#ifdef JAILED
-
-BOOL hooked_UIWindow_canBecomeFirstReponder(UIWindow *window, SEL _cmd) { return YES; }
-
-void (*orig_UIWindow_viewDidAppear)(UIWindow *self, SEL _cmd);
-void hooked_UIWindow_viewDidAppear(UIWindow *self, SEL _cmd) {
-	orig_UIWindow_viewDidAppear(self, _cmd);
-	[self becomeFirstResponder];
-}
-
-void (*orig_UIResponder_motionEnded_withEvent)(UIResponder *self, SEL _cmd, UIEventSubtype subtype, UIEvent *event);
-void hooked_UIResponder_motionEnded_withEvent(UIResponder *self, SEL _cmd, UIEventSubtype subtype, UIEvent *event) {
-	if (subtype == UIEventSubtypeMotionShake) {
-		UIAlertController *controller = [UIAlertController alertControllerWithTitle:@"Scrubble" message:@"Input your credentials here" preferredStyle:UIAlertControllerStyleAlert];
-		[controller addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-			textField.placeholder = @"username";
-		}];
-
-		[controller addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-			textField.placeholder = @"password";
-			textField.secureTextEntry = YES;
-		}];
-
-		[controller addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-			textField.placeholder = @"API Key";
-		}];
-
-		[controller addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull textField) {
-			textField.placeholder = @"API Secret";
-		}];
-
-		UIAlertAction *save = [UIAlertAction actionWithTitle:@"Save" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
-			NSString *username = controller.textFields[0].text;
-			NSString *password = controller.textFields[1].text;
-			NSString *apiKey = controller.textFields[2].text;
-			NSString *apiSecret = controller.textFields[3].text;
-
-
-		}];
-
-		[controller addAction:save];
-		[self.inputViewController presentViewController:controller animated:YES completion:nil];
-	}
-
-	orig_UIResponder_motionEnded_withEvent(self, _cmd, subtype, event);
-}
-
-void hook(Class clz, SEL target, void *replace, IMP *orig) {
-	Method m = class_getInstanceMethod(clz, target) ?: class_getClassMethod(clz, target);
-	if (m == NULL) return;
-
-	orig = class_replaceMethod(clz, target, (IMP)replace, method_getTypeEncoding(m));
-}
-
-void init_jailed_hooks() {
-	hook(objc_getClass("UIWindow"), sel_registerName("viewDidAppear"), hooked_UIWindow_viewDidAppear, (IMP*)&orig_UIWindow_viewDidAppear);
-	hook(objc_getClass("UIWindow"), sel_registerName("canBecomeFirstReponder"), hooked_UIWindow_canBecomeFirstReponder, NULL);
-	hook(objc_getClass("UIResponder"), sel_registerName("motionEnded:withEvent:"), hooked_UIResponder_motionEnded_withEvent, (IMP*) &orig_UIResponder_motionEnded_withEvent);
-}
-
-__attribute__((constructor)) void init() {
-	init_jailed_hooks();
-	CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, (CFNotificationCallback)updatePrefs, CFSTR("fr.rootfs.scrubbleprefs-updated"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-}
-
 #else
 
+static void answerPing(void) {
+	static int token = NOTIFY_TOKEN_INVALID;
+	if (token == NOTIFY_TOKEN_INVALID) notify_register_check(DAEMON_PONG_NOTIFICATION, &token);
+	notify_set_state(token, enabled ? DAEMON_STATE_SCROBBLING : DAEMON_STATE_IDLE);
+	notify_post(DAEMON_PONG_NOTIFICATION);
+}
+
+#define LAUNCHCTL_PATH "/usr/bin/launchctl"
+#define DAEMON_PLIST_PATH "/Library/LaunchDaemons/fr.rootfs.scrubble.plist"
+#define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
+
+extern char **environ;
+int posix_spawnattr_set_persona_np(const posix_spawnattr_t *__restrict, uid_t, uint32_t);
+int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t *__restrict, uid_t);
+int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t *__restrict, uid_t);
+
+static int launchctl(const char *verb) {
+	posix_spawnattr_t attr;
+	posix_spawnattr_init(&attr);
+	posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+	posix_spawnattr_set_persona_uid_np(&attr, 0);
+	posix_spawnattr_set_persona_gid_np(&attr, 0);
+
+	const char *path = JBROOT(LAUNCHCTL_PATH);
+	char *const args[] = { (char *)path, (char *)verb, (char *)JBROOT(DAEMON_PLIST_PATH), NULL };
+
+	pid_t pid;
+	int err = posix_spawn(&pid, path, NULL, &attr, args, environ);
+	posix_spawnattr_destroy(&attr);
+	if (err) {
+		fprintf(stderr, "Scrubble: cannot run %s: %s\n", path, strerror(err));
+		return -1;
+	}
+	int status = 0;
+	if (waitpid(pid, &status, 0) < 0) return -1;
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int manageDaemon(const char *action) {
+	if (!strcmp(action, "start")) return launchctl("load") != 0;
+	if (!strcmp(action, "stop")) return launchctl("unload") != 0;
+	if (!strcmp(action, "restart")) {
+		launchctl("unload");
+		return launchctl("load") != 0;
+	}
+	fprintf(stderr, "usage: Scrubble [start|stop|restart]\n");
+	return 2;
+}
+
 int main(int argc, char *argv[], char *envp[]) {
+	if (argc > 1) return manageDaemon(argv[1]);
+
 	@autoreleasepool {
 		NSLog(@"[Scrubble] Scrubble started!");
 
 		mediaRemoteAvailable = SCRMediaRemoteSymbolsAvailable();
 		if (!mediaRemoteAvailable) NSLog(@"[Scrubble] MediaRemote symbols missing — scrobbling disabled");
 
-		CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, (CFNotificationCallback)updatePrefs, CFSTR("fr.rootfs.scrubbleprefs-updated"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+		CFNotificationCenterRef darwin = CFNotificationCenterGetDarwinNotifyCenter();
+		CFNotificationCenterAddObserver(darwin, NULL, (CFNotificationCallback)updatePrefs, CFSTR(PREFS_UPDATED_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+		CFNotificationCenterAddObserver(darwin, NULL, (CFNotificationCallback)answerPing, CFSTR(DAEMON_PING_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
 		updatePrefs();
 		CFRunLoopRun();
 		return 0;
 	}
 }
 
-#endif // JAILED
-
-#endif // TARGET_OS_OSX
+#endif

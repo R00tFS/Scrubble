@@ -1,13 +1,12 @@
 # Scrubble
 
-A Last.fm scrobbler for **macOS** and **jailbroken iOS**. Watches Apple's private `MediaRemote` framework, so any app that registers with the Now Playing system (Apple Music, VLC, foobar2000, the iOS Music app, …) gets scrobbled automatically.
+A Last.fm scrobbler for **macOS** and **jailbroken iOS**.
 
-> [!WARNING]
-> On recent macOS versions, Apple has locked down MediaRemote behind some entitlements. As my device is on macOS Sequoia, Scrubble remain untested on these version.
+On iOS, it watches Apple's private `MediaRemote` framework directly, so any app that registers with the Now Playing system gets scrobbled automatically. On macOS, Apple withholds that data from third-party apps as of 15.4, so Scrubble instead runs the vendored [`mediaremote-adapter`](https://github.com/ungive/mediaremote-adapter) under `/usr/bin/perl` — see [Now-playing adapter](#now-playing-adapter-macos) below. It's required: the macOS build fails without it, and there is no fallback source.
 
 ## Features
 
-- OAuth (browser) or username + password auth, token stored in the Keychain
+- OAuth (browser) or username + password auth, password in the Keychain (macOS), session token in preferences
 - Configurable scrobble threshold (default 70 % of duration, 30 s minimum)
 - Per-app allowlist (macOS: hardcoded list; iOS: any app via AltList)
 - Metadata cleanup — strips "Remastered", "(Live)", "feat. X", reissue tags
@@ -15,24 +14,64 @@ A Last.fm scrobbler for **macOS** and **jailbroken iOS**. Watches Apple's privat
 
 ## Requirements
 
-Xcode command-line tools + Theos (with patched `MediaRemote.h` in `${THEOS}/vendor/include`). A Last.fm API key + secret from <https://www.last.fm/api/account/create>.
+- **macOS**: Xcode command-line tools, `cmake` (to build the required now-playing adapter — see below). Theos is not needed for the macOS build.
+- **iOS**: Theos (with patched `MediaRemote.h` in `${THEOS}/vendor/include`).
+- Both: a Last.fm API key + secret from <https://www.last.fm/api/account/create>.
 
 ## Build
+
+When building your own version of Scrubble, you will need to update the last.fm API key and secret in [include/Constants.h](include/Constants.h)
 
 ### macOS
 
 ```sh
-make -f Makefile.macos              # → build/macos/Scrubble.app
-make -f Makefile.macos run          # build and launch
+git submodule add https://github.com/ungive/mediaremote-adapter.git vendor/mediaremote-adapter
+make -f Makefile.macos adapter       # builds MediaRemoteAdapter.framework via cmake
+make -f Makefile.macos               # → build/macos/Scrubble.app
+make -f Makefile.macos run           # build and launch
 ```
+
+The first two steps are one-time setup (a fresh clone afterwards only needs
+`git submodule update --init`); skipping them fails the build — see
+[Now-playing adapter](#now-playing-adapter-macos).
 
 ### iOS
 
 ```sh
-make package                        # → packages/fr.rootfs.scrubble_<ver>_iphoneos-arm.deb
+# rootless: stock Theos
+make package THEOS_PACKAGE_SCHEME=rootless   # → packages/fr.rootfs.scrubble_<ver>_iphoneos-arm64.deb
+
+make package                        # rootful → packages/fr.rootfs.scrubble_<ver>_iphoneos-arm.deb
+
+# roothide: needs the roothide Theos fork (https://github.com/roothide/theos)
+make package THEOS_PACKAGE_SCHEME=roothide   # → packages/fr.rootfs.scrubble_<ver>_iphoneos-arm64e.deb
 ```
 
-Install the `.deb` via your jailbreak's package manager. The daemon installs to `/usr/local/libexec/Scrubble` and runs as `mobile` under launchd. Rootless-aware.
+Install the `.deb` via your jailbreak's package manager. The daemon installs to `/usr/local/libexec/Scrubble` and runs as `mobile` under launchd. Start, stop and restart it from **Settings → Scrubble → Status** (no terminal needed). Rootless- and roothide-aware (the roothide package depends on `preferenceloader` and `com.opa334.altlist` arm64e builds). Uses `MediaRemote` directly — unaffected by the macOS 15.4+ restriction below.
+
+### Now-playing adapter (macOS)
+
+Apple withholds MediaRemote's now-playing data from third-party apps on macOS
+15.4 and later, so Scrubble never calls it directly on macOS at all — instead
+it runs [`ungive/mediaremote-adapter`](https://github.com/ungive/mediaremote-adapter)
+(BSD-3-Clause) under `/usr/bin/perl`, vendored as a git submodule. Scrubble
+only consumes its documented CLI/JSON output; it doesn't vendor or reimplement
+how the adapter itself reads now-playing data. This is the only now-playing
+source on macOS, on every supported version — there is no fallback, so both
+steps below are required, not optional:
+
+```sh
+git submodule add https://github.com/ungive/mediaremote-adapter.git vendor/mediaremote-adapter
+make -f Makefile.macos adapter       # builds MediaRemoteAdapter.framework via cmake
+```
+
+(Once `vendor/mediaremote-adapter` is committed as a submodule, a fresh clone
+only needs `git submodule update --init`.) `make -f Makefile.macos` then
+bundles the built framework and the perl script
+into `Contents/Resources/`, and fails with an error telling you to run the
+two commands above if either is missing. Keep
+`vendor/mediaremote-adapter/LICENSE` with any redistributed copy (bundled
+automatically as `mediaremote-adapter-LICENSE`).
 
 ## Codesigning (macOS)
 
@@ -90,7 +129,7 @@ done
 
 1. Grab an API key + secret at <https://www.last.fm/api/account/create>.
 2. Launch Scrubble, open Settings.
-3. Paste the key + secret. On macOS, click **Authorize with Last.fm**, complete in browser, click **Complete Authorization**. Or use the username + password flow.
+3. Paste the key + secret (on iOS: Settings → Scrubble → Manual login, unless the build already embeds them via `LASTFM_API_KEY`/`LASTFM_API_SECRET`). On macOS, click **Authorize with Last.fm**, complete in browser, click **Complete Authorization**. Or use the username + password flow.
 4. Pick which apps to watch.
 5. Play music.
 
@@ -98,7 +137,22 @@ On iOS, preferences live in **Settings → Scrubble**; changes propagate to the 
 
 ## How it works
 
-`Scrobbler` observes `kMRMediaRemoteNowPlayingInfoDidChangeNotification`. After a 5 s grace period (lets MediaRemote populate metadata), it checks `MRMediaRemoteGetNowPlayingApplicationIsPlaying` — if nothing's actually playing the notification is dropped (this catches stale "now playing" data from apps that just closed). Otherwise it reads the now-playing info, fires `track.updateNowPlaying`, and schedules `track.scrobble` for `duration * scrobbleAfter` seconds later. When the scheduled scrobble fires, it re-verifies the current track tuple against MediaRemote **and** re-checks `IsPlaying`, so paused or skipped tracks are dropped. 403s trigger an automatic mobile-session re-auth if a password is stored; everything else surfaces as the failure notification.
+`Scrobbler` has exactly one now-playing source per platform. On macOS, it's
+the vendored adapter: `mediaremote-adapter.pl stream --no-diff` runs under
+`/usr/bin/perl`, and Scrubble reads one JSON line per change off its stdout.
+On iOS, it's `kMRMediaRemoteNowPlayingInfoDidChangeNotification` with a 5 s
+grace period for MediaRemote to populate metadata. Both feed the same
+debounce/scrobble logic: rapid skips collapse into one update for the track
+you land on, `track.updateNowPlaying` is sent, and `track.scrobble` is
+scheduled for `duration * scrobbleAfter` seconds of play time. Pausing cancels
+the scheduled scrobble and resuming re-arms it for the remaining time. When it
+fires, it re-verifies the track is still playing, so paused or skipped tracks
+are dropped. 403s trigger an automatic mobile-session re-auth if a password is
+stored; everything else surfaces as the failure notification.
+
+If the adapter process exits unexpectedly on macOS, Scrubble retries once
+after a short delay; if it fails again, scrobbling stays off until you
+re-enable it or restart Scrubble — there is no second source to fall back to.
 
 ## Project layout
 
@@ -106,13 +160,14 @@ On iOS, preferences live in **Settings → Scrubble**; changes propagate to the 
 include/                Shared headers
 src/                    Implementation
   main.m                Entry point — macOS NSApp / iOS daemon
-  Scrobbler.m           MediaRemote observer + Last.fm client
+  Scrobbler.m           Now-playing adapter (macOS) / MediaRemote observer (iOS) + Last.fm client
   CredentialStore.m     Keychain + NSUserDefaults persistence
   MetadataFilter.m      Regex cleanup of track titles
   ScrubbleMacSettings.m macOS settings window
 ScrubblePrefs/          iOS preference bundle
 assets/                 Icons
 layout/                 iOS LaunchDaemon plist + Debian metadata
+vendor/                 Third-party submodule, macOS only (mediaremote-adapter)
 Makefile                iOS build (Theos)
 Makefile.macos          macOS build (clang)
 ```

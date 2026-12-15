@@ -24,3 +24,10 @@ static inline NSString *ScrubbleQueryString(NSDictionary *items) {
 	}
 	return [pairs componentsJoinedByString:@"&"];
 }
+
+static inline NSString *ScrubbleResolvedCredential(id manual, NSString *builtin) {
+	NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+	NSString *trimmed = [manual isKindOfClass:[NSString class]] ? [(NSString *)manual stringByTrimmingCharactersInSet:ws] : nil;
+	if (trimmed.length) return trimmed;
+	return [builtin stringByTrimmingCharactersInSet:ws] ?: @"";
+}

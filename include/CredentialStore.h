@@ -51,9 +51,6 @@ extern NSString *const kCredentialKeyScrobbleOnStartup;
 - (void)setScrobbleOnStartup:(BOOL)enabled;
 - (BOOL)isScrobbleOnStartup;
 
-- (BOOL)isKeychainAccessible;
-
-- (NSDictionary *)allCredentials;
-- (void)clearAllCredentials;
+- (BOOL)hasPassword;
 
 @end

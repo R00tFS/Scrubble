@@ -11,11 +11,14 @@ if [ "$ARCH" = "iphoneos-arm" ]; then
          ROOT_PREFIX="$destination"
       fi
    fi
+elif [ "$ARCH" = "iphoneos-arm64e" ]; then
+   ROOT_PREFIX=""
 else
    ROOT_PREFIX="/var/jb"
    # rootless has no legacy app
 fi
 
-launchctl unload $ROOT_PREFIX/Library/LaunchDaemons/fr.rootfs.scrubble.plist 2> /dev/null
+$ROOT_PREFIX/usr/local/libexec/Scrubble stop 2> /dev/null || \
+	launchctl unload $ROOT_PREFIX/Library/LaunchDaemons/fr.rootfs.scrubble.plist 2> /dev/null
 
 exit 0

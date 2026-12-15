@@ -5,187 +5,104 @@
 	<key>items</key>
 	<array>
 		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>label</key>
-			<string>Enabled</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>label</key>
-			<string>Filter Metadata</string>
-			<key>key</key>
-			<string>metadataFilterEnabled</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
 			<key>PostNotification</key>
 			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Enabled</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>key</key>
+			<string>metadataFilterEnabled</string>
+			<key>label</key>
+			<string>Filter Metadata</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<false/>
-			<key>label</key>
-			<string>Scrobble current track on launch</string>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
 			<key>key</key>
 			<string>scrobbleOnStartup</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-			<key>PostNotification</key>
-			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>label</key>
+			<string>Scrobble current track on launch</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Credentials</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSEditTextCell</string>
-			<key>key</key>
-			<string>username</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-			<key>label</key>
-			<string>Username:</string>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>footerText</key>
+			<string>Click Authorize first, then complete.</string>
 			<key>id</key>
-			<string>username</string>	
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSecureEditTextCell</string>
-			<key>key</key>
-			<string>password</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-			<key>label</key>
-			<string>Password:</string>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
-			<key>id</key>
-			<string>password</string>	
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>API</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSEditTextCell</string>
-			<key>key</key>
-			<string>apiKey</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-			<key>label</key>
-			<string>API Key:</string>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
-			<key>id</key>
-			<string>apiKey</string>	
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSecureEditTextCell</string>
-			<key>key</key>
-			<string>apiSecret</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
-			<key>label</key>
-			<string>API Secret:</string>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
-			<key>id</key>
-			<string>apiSecret</string>	
-		</dict>
-			<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Get an API key</string>
-			<key>url</key>
-			<string>https://www.last.fm/api/account/create</string>
-			<key>action</key>
-			<string>open:</string>
-		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
+			<string>authGroup</string>
 			<key>label</key>
 			<string>Authorization</string>
-			<key>footerText</key>
-			<string>Recommended: authorize via browser (no password needed). Or use password auth below as fallback.</string>
 		</dict>
-
 		<dict>
+			<key>action</key>
+			<string>authorizeWithLastfm</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Authorize with Last.fm</string>
-			<key>action</key>
-			<string>authorizeWithLastfm</string>
 		</dict>
-
 		<dict>
+			<key>action</key>
+			<string>completeAuthorization</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Complete Authorization</string>
-			<key>action</key>
-			<string>completeAuthorization</string>
 		</dict>
-
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>SCRUBManualLoginListController</string>
+			<key>isController</key>
+			<true/>
+			<key>label</key>
+			<string>Manual login</string>
+		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Password Auth (optional)</string>
-		</dict>
-
-		<dict>
-            <key>cell</key>
-            <string>PSButtonCell</string>
-            <key>label</key>
-            <string>Test login</string>
-            <key>action</key>
-            <string>testLogin</string>
-        </dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Scrobbling</string>
 			<key>footerText</key>
 			<string>Delay in percentage after which the track is scrobbled to last.fm</string>
+			<key>label</key>
+			<string>Scrobbling</string>
 		</dict>
-
 		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
 			<key>cell</key>
 			<string>PSLinkListCell</string>
-			<key>detail</key>
-			<string>ATLApplicationListMultiSelectionController</string>
 			<key>cellClass</key>
 			<string>ATLApplicationSelectionCell</string>
 			<key>defaults</key>
 			<string>fr.rootfs.scrubbleprefs</string>
+			<key>detail</key>
+			<string>ATLApplicationListMultiSelectionController</string>
+			<key>hideSearchBarWhileScrolling</key>
+			<false/>
 			<key>key</key>
 			<string>enabledApplications</string>
 			<key>label</key>
@@ -199,104 +116,92 @@
 			</array>
 			<key>useSearchBar</key>
 			<true/>
-			<key>hideSearchBarWhileScrolling</key>
-			<false/>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
 		</dict>
-
 		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
 			<key>cell</key>
 			<string>PSSliderCell</string>
-			<key>key</key>
-			<string>scrobbleAfter</string>
-			<key>defaults</key>
-			<string>fr.rootfs.scrubbleprefs</string>
 			<key>default</key>
 			<real>0.7</real>
-			<key>min</key>
-			<integer>0</integer>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>key</key>
+			<string>scrobbleAfter</string>
 			<key>max</key>
 			<integer>1</integer>
+			<key>min</key>
+			<integer>0</integer>
 			<key>showValue</key>
 			<true/>
-			<key>PostNotification</key>
-	        <string>fr.rootfs.scrubbleprefs-updated</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>Status</string>
 		</dict>
-
-        <dict>
-            <key>cell</key>
-            <string>PSTitleValueCell</string>
-            <key>label</key>
-            <string>Scrubble status</string>
-            <key>get</key>
-            <string>daemonStatus:</string>
+		<dict>
+			<key>cell</key>
+			<string>PSTitleValueCell</string>
+			<key>get</key>
+			<string>daemonStatus:</string>
 			<key>id</key>
-			<string>daemonStatus</string>			
-        </dict>
-
+			<string>daemonStatus</string>
+			<key>label</key>
+			<string>Scrubble status</string>
+		</dict>
 		<dict>
-            <key>cell</key>
-            <string>PSButtonCell</string>
-            <key>label</key>
-            <string>Check Scrubble status</string>
-            <key>action</key>
-            <string>reloadDaemonStatus</string>
-        </dict>
-		<dict>
-            <key>cell</key>
-            <string>PSButtonCell</string>
-            <key>action</key>
-            <string>toggleDaemon</string>
+			<key>action</key>
+			<string>toggleDaemon</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
 			<key>id</key>
 			<string>daemonToggle</string>
 			<key>label</key>
-            <string>Loading...</string>
-        </dict>
-
+			<string>Start Scrubble</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>restartDaemon</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Restart Scrubble</string>
+		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>Links</string>
 		</dict>
-
 		<dict>
+			<key>action</key>
+			<string>openLibrary</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Open Library</string>
-			<key>action</key>
-			<string>openLibrary</string>
 		</dict>
-
 		<dict>
+			<key>action</key>
+			<string>open:</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Source Code</string>
 			<key>url</key>
 			<string>https://github.com/R00tFS/Scrubble</string>
+		</dict>
+		<dict>
 			<key>action</key>
 			<string>open:</string>
-		</dict>
-
-		<dict>
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Follow me on X (Twitter)</string>
 			<key>url</key>
 			<string>https://x.com/rootfsdev</string>
-			<key>action</key>
-			<string>open:</string>
 		</dict>
 	</array>
 	<key>title</key>

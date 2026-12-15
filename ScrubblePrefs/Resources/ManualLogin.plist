@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Password login is only a fallback: "Authorize with Last.fm" on the previous screen needs no password.</string>
+			<key>label</key>
+			<string>Last.fm account</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>id</key>
+			<string>username</string>
+			<key>key</key>
+			<string>username</string>
+			<key>label</key>
+			<string>Username:</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSSecureEditTextCell</string>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>id</key>
+			<string>password</string>
+			<key>key</key>
+			<string>password</string>
+			<key>label</key>
+			<string>Password:</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Optional when this build embeds an API key/secret. Values entered here override the built-in ones.</string>
+			<key>label</key>
+			<string>API</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>id</key>
+			<string>apiKey</string>
+			<key>key</key>
+			<string>apiKey</string>
+			<key>label</key>
+			<string>API Key:</string>
+			<key>placeholder</key>
+			<string>Override built-in</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>fr.rootfs.scrubbleprefs-updated</string>
+			<key>cell</key>
+			<string>PSSecureEditTextCell</string>
+			<key>defaults</key>
+			<string>fr.rootfs.scrubbleprefs</string>
+			<key>id</key>
+			<string>apiSecret</string>
+			<key>key</key>
+			<string>apiSecret</string>
+			<key>label</key>
+			<string>API Secret:</string>
+			<key>placeholder</key>
+			<string>Override built-in</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>open:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Get an API key</string>
+			<key>url</key>
+			<string>https://www.last.fm/api/account/create</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>testLogin</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Test login</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Manual login</string>
+</dict>
+</plist>

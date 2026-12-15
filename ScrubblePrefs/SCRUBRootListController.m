@@ -1,90 +1,145 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
+#include <notify.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#ifdef THEOS_PACKAGE_SCHEME_ROOTHIDE
+#import <roothide.h>
+#define SCR_JBROOT(path) jbroot(path)
+#else
 #import <libroot.h>
+#define SCR_JBROOT(path) JBROOT_PATH_NSSTRING(path)
+#endif
 #import "Preferences/PSSpecifier.h"
 #import "SCRUBRootListController.h"
-#import "include/NSTask.h"
 #import "ScrubbleUtils.h"
 #import "Constants.h"
+
+#define DAEMON_PING_TIMEOUT 1.0
+#define DAEMON_START_GRACE 1.5
+
+extern char **environ;
 
 @implementation SCRUBRootListController
 
 - (NSArray *)specifiers {
 	if (!_specifiers) {
-        self.daemonRunning = false;
-		_specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+		_specifiers = [self loadSpecifiersFromPlistName:[self plistName] target:self];
+		[self updateAuthorizationFooter];
 	}
 
 	return _specifiers;
+}
+
+- (NSString *)plistName {
+	return @"Root";
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+	[super viewWillAppear:animated];
+	if ([self updateAuthorizationFooter]) [self reloadSpecifiers];
+	[self checkDaemonStatus];
+}
+
+- (NSString *)resolvedAPIKey {
+	return ScrubbleResolvedCredential([[self prefs] objectForKey:@"apiKey"], LASTFM_API_KEY);
+}
+
+- (NSString *)resolvedAPISecret {
+	return ScrubbleResolvedCredential([[self prefs] objectForKey:@"apiSecret"], LASTFM_API_SECRET);
+}
+
+- (BOOL)updateAuthorizationFooter {
+	PSSpecifier *group = nil;
+	for (PSSpecifier *spec in _specifiers) {
+		if ([spec.identifier isEqualToString:@"authGroup"]) { group = spec; break; }
+	}
+	if (!group) return NO;
+
+	NSString *text = ([self resolvedAPIKey].length && [self resolvedAPISecret].length)
+		? @"Click Authorize first, then complete."
+		: @"No API key/secret detected. Add them (or override them) in Manual login.";
+	if ([[group propertyForKey:@"footerText"] isEqualToString:text]) return NO;
+
+	[group setProperty:text forKey:@"footerText"];
+	return YES;
 }
 
 - (void)open:(PSSpecifier *)btn {
     [[UIApplication sharedApplication] openURL:[NSURL URLWithString:[btn propertyForKey:@"url"]] options:@{} completionHandler:nil];
 }
 
-- (NSString*)daemonStatus:(PSSpecifier*)sender {
-    @try{
-        NSPipe *pipe = [NSPipe pipe];
-        NSFileHandle *file = pipe.fileHandleForReading;
-
-        NSTask *task = [[NSTask alloc] init];
-        task.launchPath = JBROOT_PATH_NSSTRING(@"/bin/sh");
-        task.arguments = @[@"-c", [NSString stringWithFormat:@"%@ list | %@ scrubble | %@ '{print $1}'", JBROOT_PATH_NSSTRING(@"/usr/bin/launchctl"), JBROOT_PATH_NSSTRING(@"/usr/bin/grep"), JBROOT_PATH_NSSTRING(@"/usr/bin/awk")]];
-        task.standardOutput = pipe;
-        task.standardError = pipe;
-
-        [task launch];
-        [task waitUntilExit];
-
-        NSData *data = [file readDataToEndOfFile];
-        NSString *output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        [file closeFile];
-
-        if (!output || [[output stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] isEqualToString:@""]) return @"Stopped";
-        
-        self.daemonRunning = ![output hasPrefix:@"-"];
-        [self reloadDaemonToggleLabel];
-        return (self.daemonRunning ? @"Running" : @"Stopped");
-    }
-    @catch(NSException *e){
-        NSLog(@"[Scrubble] Exception: %@", e.reason);
-    }
-
-    return @"Stopped";
+static void daemonPong(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef userInfo) {
+	SCRUBRootListController *controller = (__bridge SCRUBRootListController *)observer;
+	dispatch_async(dispatch_get_main_queue(), ^{ [controller daemonDidPong]; });
 }
 
--(void) reloadDaemonToggleLabel {
-    PSSpecifier *daemonToggleLabel = [self specifierForID:@"daemonToggle"];
-    if (daemonToggleLabel) daemonToggleLabel.name = [self toggleDaemonLabel];
+- (NSString *)daemonStatus:(PSSpecifier *)sender {
+	return _daemonStatus ?: @"Checking…";
 }
 
--(void) reloadDaemonStatus {
-    PSSpecifier *daemonStatus = [self specifierForID:@"daemonStatus"];
-    if (daemonStatus) [self reloadSpecifier:daemonStatus];
-    [self reloadDaemonToggleLabel];
+- (void)daemonDidPong {
+	if (!_pingPending) return;
+	_pingPending = NO;
+	int token = NOTIFY_TOKEN_INVALID;
+	uint64_t state = 0;
+	if (notify_register_check(DAEMON_PONG_NOTIFICATION, &token) == NOTIFY_STATUS_OK) {
+		notify_get_state(token, &state);
+		notify_cancel(token);
+	}
+	[self setDaemonRunning:YES status:state == DAEMON_STATE_SCROBBLING ? @"Running" : @"Running, scrobbling is off"];
+}
+
+- (void)setDaemonRunning:(BOOL)running status:(NSString *)status {
+	_daemonRunning = running;
+	_daemonStatus = status;
+	PSSpecifier *toggle = [self specifierForID:@"daemonToggle"];
+	toggle.name = running ? @"Stop Scrubble" : @"Start Scrubble";
+	if (toggle) [self reloadSpecifier:toggle];
+	PSSpecifier *statusSpec = [self specifierForID:@"daemonStatus"];
+	if (statusSpec) [self reloadSpecifier:statusSpec];
+}
+
+- (void)checkDaemonStatus {
+	CFNotificationCenterRef darwin = CFNotificationCenterGetDarwinNotifyCenter();
+	if (!_observingPong) {
+		CFNotificationCenterAddObserver(darwin, (__bridge const void *)self, daemonPong, CFSTR(DAEMON_PONG_NOTIFICATION), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+		_observingPong = YES;
+	}
+	_pingPending = YES;
+	CFNotificationCenterPostNotification(darwin, CFSTR(DAEMON_PING_NOTIFICATION), NULL, NULL, YES);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DAEMON_PING_TIMEOUT * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (!_pingPending) return;
+		_pingPending = NO;
+		[self setDaemonRunning:NO status:@"Stopped"];
+	});
+}
+
+- (void)dealloc {
+	if (_observingPong) CFNotificationCenterRemoveObserver(CFNotificationCenterGetDarwinNotifyCenter(), (__bridge const void *)self, CFSTR(DAEMON_PONG_NOTIFICATION), NULL);
+}
+
+- (void)runManager:(NSString *)action {
+	[self setDaemonRunning:_daemonRunning status:@"Working…"];
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		const char *path = SCR_JBROOT(@"/usr/local/libexec/Scrubble").fileSystemRepresentation;
+		char *const args[] = { (char *)path, (char *)action.UTF8String, NULL };
+		pid_t pid;
+		int status = 0;
+		BOOL ok = posix_spawn(&pid, path, NULL, NULL, args, environ) == 0 && waitpid(pid, &status, 0) >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (!ok) NSLog(@"[Scrubble] daemon %@ failed (status %d)", action, status);
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(DAEMON_START_GRACE * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self checkDaemonStatus]; });
+		});
+	});
 }
 
 - (void)toggleDaemon {
-    NSString *action = (!self.daemonRunning ? @"start" : @"stop");
-    NSString *command = [NSString stringWithFormat:@"sudo %@ %@ %@", JBROOT_PATH_NSSTRING(@"/usr/bin/launchctl"), action, @"fr.rootfs.scrubble"];
-
-    UIAlertController *alertController = [UIAlertController alertControllerWithTitle:@"Scrubble" message:[NSString stringWithFormat:@"In order to %@ Scrubble, you need to paste this command into NewTerm. \n The default password is alpine.", action] preferredStyle:UIAlertControllerStyleAlert];
-    UIAlertAction* openNewTermAction = [UIAlertAction actionWithTitle:@"Open NewTerm" style:UIAlertActionStyleDefault handler:^(UIAlertAction * action) {
-        UIPasteboard.generalPasteboard.string = command;
-        [[objc_getClass("LSApplicationWorkspace") performSelector:@selector(defaultWorkspace)] performSelector:@selector(openApplicationWithBundleID:) withObject:@"ws.hbang.Terminal"];
-    }];
-
-    UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil];
-
-    [alertController addAction:openNewTermAction];
-    [alertController addAction:cancelAction];
-
-    [self presentViewController:alertController animated:YES completion:nil];
+	[self runManager:_daemonRunning ? @"stop" : @"start"];
 }
 
-- (NSString*)toggleDaemonLabel {
-    return (self.daemonRunning ? @"Stop Scrubble" : @"Start Scrubble");
+- (void)restartDaemon {
+	[self runManager:@"restart"];
 }
 
 - (NSUserDefaults *)prefs {
@@ -92,11 +147,11 @@
 }
 
 - (void)authorizeWithLastfm {
-    NSString *apiKey = [self readPreferenceValue:[self specifierForID:@"apiKey"]];
-    NSString *apiSecret = [self readPreferenceValue:[self specifierForID:@"apiSecret"]];
+    NSString *apiKey = [self resolvedAPIKey];
+    NSString *apiSecret = [self resolvedAPISecret];
 
     if (!apiKey.length || !apiSecret.length) {
-        [self showAlert:@"Error" message:@"API Key and Secret are required"];
+        [self showAlert:@"Error" message:@"No API key/secret detected. Add them in Manual login."];
         return;
     }
 
@@ -129,7 +184,6 @@
                 return;
             }
 
-            // Persist pending token (survives controller dealloc when switching to Safari)
             [[self prefs] setObject:token forKey:@"pendingAuthToken"];
             [[self prefs] synchronize];
 
@@ -148,8 +202,12 @@
         return;
     }
 
-    NSString *apiKey = [self readPreferenceValue:[self specifierForID:@"apiKey"]];
-    NSString *apiSecret = [self readPreferenceValue:[self specifierForID:@"apiSecret"]];
+    NSString *apiKey = [self resolvedAPIKey];
+    NSString *apiSecret = [self resolvedAPISecret];
+    if (!apiKey.length || !apiSecret.length) {
+        [self showAlert:@"Error" message:@"No API key/secret detected. Add them in Manual login."];
+        return;
+    }
 
     NSString *sigContent = [NSString stringWithFormat:@"api_key%@methodauth.getSessiontoken%@%@", apiKey, pendingToken, apiSecret];
 
@@ -184,20 +242,17 @@
             NSString *sessionKey = session[@"key"];
             NSString *username = session[@"name"];
 
-            // Store in prefs so the daemon can read them
             NSUserDefaults *defaults = [self prefs];
             [defaults setObject:sessionKey forKey:@"token"];
             if (username) [defaults setObject:username forKey:@"username"];
             [defaults removeObjectForKey:@"pendingAuthToken"];
             [defaults synchronize];
 
-            // Update the username specifier in the UI
             if (username) {
                 PSSpecifier *usernameSpec = [self specifierForID:@"username"];
                 if (usernameSpec) [self setPreferenceValue:username specifier:usernameSpec];
             }
 
-            // Notify daemon
             CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                                  CFSTR("fr.rootfs.scrubbleprefs-updated"),
                                                  NULL, NULL, true);
@@ -208,7 +263,7 @@
 }
 
 - (void)openLibrary {
-    NSString *username = [self readPreferenceValue:[self specifierForID:@"username"]];
+    NSString *username = [[self prefs] stringForKey:@"username"];
     NSString *url = (username.length > 0)
         ? [NSString stringWithFormat:@"https://www.last.fm/user/%@/library", username]
         : @"https://www.last.fm/";
@@ -224,8 +279,13 @@
 -(void) testLogin {
     NSString *username = [self readPreferenceValue:[self specifierForID:@"username"]];
     NSString *password = [self readPreferenceValue:[self specifierForID:@"password"]];
-	NSString *apiKey = [self readPreferenceValue:[self specifierForID:@"apiKey"]];
-    NSString *apiSecret = [self readPreferenceValue:[self specifierForID:@"apiSecret"]];
+    NSString *apiKey = [self resolvedAPIKey];
+    NSString *apiSecret = [self resolvedAPISecret];
+
+    if (!username.length || !password.length || !apiKey.length || !apiSecret.length) {
+        [self showAlert:@"Error" message:@"Username, password, API key and API secret are all required."];
+        return;
+    }
 
     NSString *sigContent = [NSString stringWithFormat:@"api_key%@method%@password%@username%@%@", apiKey, @"auth.getMobileSession", password, username, apiSecret];
 	NSString *sig = ScrubbleMD5(sigContent);
@@ -252,6 +312,14 @@
         });
 
 	}] resume];
+}
+
+@end
+
+@implementation SCRUBManualLoginListController
+
+- (NSString *)plistName {
+	return @"ManualLogin";
 }
 
 @end

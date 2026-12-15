@@ -16,7 +16,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 @interface ScrubbleMacSettings ()
 
 @property (strong) NSTextField *apiKeyField;
-@property (strong) NSSecureTextField *apiSecretField;
+@property (strong) NSTextField *apiSecretField;
 @property (strong) NSButton *authorizeButton;
 @property (strong) NSButton *completeAuthButton;
 @property (strong) NSTextField *usernameField;
@@ -31,19 +31,22 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 @property (strong) NSTextField *statusLabel;
 @property (strong) NSMutableDictionary<NSString *, NSButton *> *appCheckboxes;
 @property (strong) NSString *pendingAuthToken;
+@property (strong) NSButton *manualToggle;
+@property (strong) NSArray<NSView *> *manualViews;
+@property (assign) CGFloat manualHeight;
+@property (assign) BOOL manualExpanded;
 
 @end
 
 @implementation ScrubbleMacSettings
 
-- (instancetype)initWithScrobbler:(Scrobbler *)scrobbler {
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 450, 675)
+- (instancetype)init {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 450, 705)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     self = [super initWithWindow:window];
     if (self) {
-        _scrobbler = scrobbler;
         _appCheckboxes = [NSMutableDictionary new];
         [self setupWindow];
         [self loadSettings];
@@ -62,7 +65,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     const CGFloat kLblW = 100;
     const CGFloat kFldW = 300;
     const CGFloat kFldX = kPad + kLblW + 10;
-    __block CGFloat y = 635;
+    __block CGFloat y = 665;
 
     NSButton *(^addCheckbox)(NSString *, CGFloat, CGFloat) = ^(NSString *title, CGFloat gap, CGFloat indent) {
         y -= gap;
@@ -105,24 +108,39 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
         return lbl;
     };
 
-    // --- Toggles ---
     _enabledCheckbox = addCheckbox(@"Enable Scrobbling", 30, 0);
     _notificationsCheckbox = addCheckbox(@"Show Notifications", 25, 0);
     _metadataFilterCheckbox = addCheckbox(@"Filter Metadata (remove Remastered, Live, etc.)", 25, 0);
     _scrobbleOnStartupCheckbox = addCheckbox(@"Scrobble current track on launch", 25, 0);
 
-    // --- API Credentials ---
-    _apiKeyField = addField(@"API Key:", @"Last.fm API key", NO, 35);
-    _apiSecretField = (NSSecureTextField *)addField(@"API Secret:", @"Last.fm API secret", YES, 35);
-    addButton(@"Get API Key from Last.fm", kFldX, 200, 25, @selector(openAPIKeyPage:), NSBezelStyleInline);
-
-    // --- OAuth Authorization ---
     _authorizeButton = addButton(@"Authorize with Last.fm", kPad, 170, 40, @selector(authorizeWithLastfm:), NSBezelStyleRounded);
     _completeAuthButton = addButton(@"Complete Authorization", kPad + 180, 170, 0, @selector(completeAuthorization:), NSBezelStyleRounded);
     _completeAuthButton.hidden = YES;
     _statusLabel = addLabel(@"", 25, NSColor.secondaryLabelColor, nil);
 
-    // --- Password Auth (optional) ---
+    y -= 30;
+    _manualToggle = [[NSButton alloc] initWithFrame:NSMakeRect(kPad, y, 20, 20)];
+    _manualToggle.bezelStyle = NSBezelStyleDisclosure;
+    _manualToggle.buttonType = NSButtonTypePushOnPushOff;
+    _manualToggle.title = @"";
+    _manualToggle.target = self;
+    _manualToggle.action = @selector(toggleManualLogin:);
+    _manualToggle.state = NSControlStateValueOn;
+    [cv addSubview:_manualToggle];
+
+    NSTextField *manualLabel = [NSTextField labelWithString:@"Manual login"];
+    manualLabel.frame = NSMakeRect(kPad + 22, y, 200, 20);
+    manualLabel.font = [NSFont boldSystemFontOfSize:12];
+    [manualLabel addGestureRecognizer:[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(toggleManualLogin:)]];
+    [cv addSubview:manualLabel];
+
+    const CGFloat manualTop = y;
+    const NSUInteger manualFirst = cv.subviews.count;
+
+    _apiKeyField = addField(@"API Key:", @"Last.fm API key", NO, 35);
+    _apiSecretField = addField(@"API Secret:", @"Last.fm API secret", NO, 35);
+    addButton(@"Get API Key from Last.fm", kFldX, 200, 25, @selector(openAPIKeyPage:), NSBezelStyleInline);
+
     y -= 30;
     NSBox *separator = [[NSBox alloc] initWithFrame:NSMakeRect(kPad, y, kFldW + kLblW, 1)];
     separator.boxType = NSBoxSeparator;
@@ -133,7 +151,11 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     _passwordField = (NSSecureTextField *)addField(@"Password:", @"Last.fm password", YES, 35);
     _testLoginButton = addButton(@"Test Login", kPad, 120, 30, @selector(testLogin:), NSBezelStyleRounded);
 
-    // --- Scrobble Settings ---
+    _manualViews = [cv.subviews subarrayWithRange:NSMakeRange(manualFirst, cv.subviews.count - manualFirst)];
+    _manualHeight = manualTop - y;
+    for (NSView *v in cv.subviews) v.autoresizingMask = NSViewMinYMargin;
+    _manualExpanded = YES;
+
     y -= 45;
     NSTextField *scrobbleLabel = [NSTextField labelWithString:@"Scrobble After:"];
     scrobbleLabel.frame = NSMakeRect(kPad, y, kLblW, 20);
@@ -160,12 +182,30 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
         _appCheckboxes[bundleID] = cb;
     }
 
-    // --- Save / Cancel ---
     NSButton *saveButton = addButton(@"Save", kPad + kFldW + kLblW - 90, 100, 45, @selector(saveSettings:), NSBezelStyleRounded);
     saveButton.keyEquivalent = @"\r";
 
     NSButton *cancelButton = addButton(@"Cancel", kPad + kFldW + kLblW - 200, 100, 0, @selector(cancelSettings:), NSBezelStyleRounded);
     cancelButton.keyEquivalent = @"\033";
+
+    [self setManualExpanded:NO animate:NO];
+}
+
+- (void)setManualExpanded:(BOOL)expanded animate:(BOOL)animate {
+    if (expanded == _manualExpanded) return;
+    _manualExpanded = expanded;
+    _manualToggle.state = expanded ? NSControlStateValueOn : NSControlStateValueOff;
+    for (NSView *v in _manualViews) v.hidden = !expanded;
+
+    CGFloat delta = expanded ? _manualHeight : -_manualHeight;
+    NSRect f = self.window.frame;
+    f.size.height += delta;
+    f.origin.y -= delta;
+    [self.window setFrame:f display:YES animate:animate];
+}
+
+- (void)toggleManualLogin:(id)sender {
+    [self setManualExpanded:!_manualExpanded animate:YES];
 }
 
 - (void)loadSettings {
@@ -174,7 +214,8 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     _apiKeyField.stringValue = [store apiKey] ?: @"";
     _apiSecretField.stringValue = [store apiSecret] ?: @"";
     _usernameField.stringValue = [store username] ?: @"";
-    _passwordField.stringValue = [store password] ?: @"";
+    _passwordField.stringValue = @"";
+    _passwordField.placeholderString = [store hasPassword] ? @"Saved in Keychain" : @"Last.fm password";
     _scrobbleAfterSlider.doubleValue = [store scrobbleAfter];
     _enabledCheckbox.state = [store isEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
     _notificationsCheckbox.state = [store isNotificationsEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -189,7 +230,10 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 
     [self updateScrobbleAfterLabel];
 
-    // Show auth status
+    if (_apiKeyField.stringValue.length == 0 || _apiSecretField.stringValue.length == 0) {
+        [self setManualExpanded:YES animate:NO];
+    }
+
     if ([store token]) {
         NSString *user = [store username];
         _statusLabel.stringValue = user.length > 0 ? [NSString stringWithFormat:@"Authorized as %@", user] : @"Authorized";
@@ -203,7 +247,9 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     [store setAPIKey:_apiKeyField.stringValue];
     [store setAPISecret:_apiSecretField.stringValue];
     [store setUsername:_usernameField.stringValue];
-    [store setPassword:_passwordField.stringValue];
+    if (_passwordField.stringValue.length > 0) {
+        [store setPassword:_passwordField.stringValue];
+    }
     [store setScrobbleAfter:_scrobbleAfterSlider.floatValue];
     [store setEnabled:_enabledCheckbox.state == NSControlStateValueOn];
     [store setNotificationsEnabled:_notificationsCheckbox.state == NSControlStateValueOn];
@@ -258,7 +304,8 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     NSString *apiSecret = _apiSecretField.stringValue;
 
     if (apiKey.length == 0 || apiSecret.length == 0) {
-        [self setStatus:@"API Key and Secret are required" color:NSColor.systemRedColor];
+        [self setManualExpanded:YES animate:YES];
+        [self setStatus:@"API Key and Secret are required (see Manual login)" color:NSColor.systemRedColor];
         return;
     }
 
@@ -344,6 +391,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 - (void)testLogin:(id)sender {
     NSString *username = _usernameField.stringValue;
     NSString *password = _passwordField.stringValue;
+    if (password.length == 0) password = [[CredentialStore sharedStore] password] ?: @"";
     NSString *apiKey = _apiKeyField.stringValue;
     NSString *apiSecret = _apiSecretField.stringValue;
 

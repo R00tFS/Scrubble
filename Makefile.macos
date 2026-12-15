@@ -15,24 +15,36 @@ SOURCES = $(SRC_DIR)/main.m \
           $(SRC_DIR)/ScrubbleMacSettings.m \
           $(SRC_DIR)/MetadataFilter.m
 
-# Use theos patched headers for MediaRemote.h
 CFLAGS = -fobjc-arc \
          -Wno-deprecated-declarations \
-		 -I${THEOS}/vendor/include -Iinclude
+		 -Iinclude
 
 FRAMEWORKS = -framework Cocoa \
              -framework Security \
              -framework ServiceManagement \
-             -framework UserNotifications \
-             -framework MediaRemote
+             -framework UserNotifications
 
-FRAMEWORK_PATHS = -F/System/Library/PrivateFrameworks
+LDFLAGS = $(FRAMEWORKS)
 
-LDFLAGS = $(FRAMEWORKS) $(FRAMEWORK_PATHS)
+# Scrubble's only now-playing source on macOS: MediaRemote withholds that data from third-party
+# processes since 15.4, so Scrubble never calls it directly there and instead runs this vendored
+# adapter under /usr/bin/perl. Required — the build fails without it. See README.md.
+ADAPTER_DIR = vendor/mediaremote-adapter
+ADAPTER_BUILD_DIR = $(ADAPTER_DIR)/build
 
-.PHONY: all clean install run
+.PHONY: all clean install run adapter
 
 all: $(APP_BUNDLE)
+
+adapter:
+	@if [ -f "$(ADAPTER_DIR)/CMakeLists.txt" ]; then \
+		echo "Building the now-playing adapter ($(ADAPTER_DIR))..."; \
+		cmake -S "$(ADAPTER_DIR)" -B "$(ADAPTER_BUILD_DIR)" && \
+		cmake --build "$(ADAPTER_BUILD_DIR)"; \
+	else \
+		echo "$(ADAPTER_DIR) not present — run 'git submodule add https://github.com/ungive/mediaremote-adapter.git $(ADAPTER_DIR)' first (or 'git submodule update --init' if it's already in .gitmodules)."; \
+		exit 1; \
+	fi
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -45,6 +57,23 @@ $(APP_BUNDLE): $(BUILD_DIR) $(SOURCES)
 	# Copy resources
 	cp -f assets/StatusBarIcon.png $(RESOURCES_DIR)/
 	cp -f assets/Scrubble.icns $(RESOURCES_DIR)/
+
+	# Bundle the now-playing adapter — Scrubble's only now-playing source on macOS, so its
+	# absence fails the build rather than shipping an app with no data source. See the
+	# `adapter` target and README.md.
+	@FRAMEWORK=$$(find "$(ADAPTER_BUILD_DIR)" -maxdepth 4 -name 'MediaRemoteAdapter.framework' -type d 2>/dev/null | head -1); \
+	SCRIPT=$$(find "$(ADAPTER_DIR)" -maxdepth 4 -name 'mediaremote-adapter.pl' -not -path '*/build/*' 2>/dev/null | head -1); \
+	if [ -n "$$FRAMEWORK" ] && [ -n "$$SCRIPT" ]; then \
+		echo "Bundling the now-playing adapter..."; \
+		cp -R "$$FRAMEWORK" $(RESOURCES_DIR)/; \
+		cp "$$SCRIPT" $(RESOURCES_DIR)/; \
+		[ -f "$(ADAPTER_DIR)/LICENSE" ] && cp "$(ADAPTER_DIR)/LICENSE" $(RESOURCES_DIR)/mediaremote-adapter-LICENSE; \
+	else \
+		echo "error: now-playing adapter not built. Run:"; \
+		echo "  git submodule add https://github.com/ungive/mediaremote-adapter.git $(ADAPTER_DIR)"; \
+		echo "  make -f Makefile.macos adapter"; \
+		exit 1; \
+	fi
 
 	# Compile
 	$(CC) $(CFLAGS) $(SOURCES) $(LDFLAGS) -o $(MACOS_DIR)/$(APP_NAME)

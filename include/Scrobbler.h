@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
-#import <MediaRemote/MediaRemote.h>
 #import <TargetConditionals.h>
+#if !TARGET_OS_OSX
+#import <MediaRemote/MediaRemote.h>
+#endif
 #import "Constants.h"
 
 #define ScrubbleTrackScrobbledNotification @"ScrubbleTrackScrobbledNotification"
@@ -20,18 +22,11 @@ BOOL SCRMediaRemoteSymbolsAvailable(void);
 @property (atomic) float scrobbleAfter;
 @property (atomic) bool loggedIn;
 
-@property (strong, atomic, readonly) NSString *lastScrobbledTrack;
-@property (strong, atomic, readonly) NSString *lastScrobbledArtist;
-@property (strong, atomic, readonly) NSString *lastScrobbledAlbum;
-@property (strong, atomic, readonly) NSDate *lastScrobbledDate;
-
-@property (strong, atomic, readonly) NSString *currentTrack;
-@property (strong, atomic, readonly) NSString *currentArtist;
-@property (strong, atomic, readonly) NSString *currentAlbum;
-
 -(void) registerObserver;
 -(void) unregisterObserver;
+#if !TARGET_OS_OSX
 -(void) musicDidChange:(NSNotification*)notification;
+#endif
 -(void) loadToken;
 -(void) scrobbleTrack:(NSString *)music withArtist:(NSString *)artist album:(NSString *)album atTimestamp:(NSString *)timestamp;
 -(NSString *) lastScrobbledDisplayString;
